@@ -1,0 +1,145 @@
+{
+  "best_val_accuracy": 0.9550416666666667,
+  "epochs": 12,
+  "parameters": 587188,
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 1.7815470909230848,
+      "val_acc": 0.8537083333333333
+    },
+    {
+      "epoch": 2,
+      "train_loss": 1.0753565802293665,
+      "val_acc": 0.887375
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.9661538870194379,
+      "val_acc": 0.9288333333333333
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.9146130393533146,
+      "val_acc": 0.9313333333333333
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.8808130946720347,
+      "val_acc": 0.9453333333333334
+    },
+    {
+      "epoch": 6,
+      "train_loss": 0.8587011560832752,
+      "val_acc": 0.9315833333333333
+    },
+    {
+      "epoch": 7,
+      "train_loss": 0.8360834169107325,
+      "val_acc": 0.9447083333333334
+    },
+    {
+      "epoch": 8,
+      "train_loss": 0.8178832363240859,
+      "val_acc": 0.950375
+    },
+    {
+      "epoch": 9,
+      "train_loss": 0.8034169649516835,
+      "val_acc": 0.9511666666666667
+    },
+    {
+      "epoch": 10,
+      "train_loss": 0.7881204729921678,
+      "val_acc": 0.9550416666666667
+    },
+    {
+      "epoch": 11,
+      "train_loss": 0.7781998466042911,
+      "val_acc": 0.9544166666666667
+    },
+    {
+      "epoch": 12,
+      "train_loss": 0.7725683908462524,
+      "val_acc": 0.9547083333333334
+    }
+  ],
+  "reloaded_val_accuracy": 0.955,
+  "per_class_accuracy": {
+    "airplane": 0.94,
+    "apple": 0.9533,
+    "bicycle": 0.9875,
+    "car": 0.955,
+    "cat": 0.9492,
+    "clock": 0.9617,
+    "cup": 0.9583,
+    "door": 0.9408,
+    "envelope": 0.9717,
+    "eye": 0.9567,
+    "fish": 0.9417,
+    "flower": 0.9317,
+    "house": 0.98,
+    "moon": 0.9017,
+    "mountain": 0.9592,
+    "pizza": 0.9675,
+    "star": 0.9675,
+    "sun": 0.9567,
+    "tree": 0.9567,
+    "umbrella": 0.9642
+  },
+  "top_confusions": [
+    {
+      "true": "flower",
+      "predicted": "tree",
+      "count": 43
+    },
+    {
+      "true": "moon",
+      "predicted": "pizza",
+      "count": 43
+    },
+    {
+      "true": "door",
+      "predicted": "cup",
+      "count": 41
+    },
+    {
+      "true": "car",
+      "predicted": "bicycle",
+      "count": 24
+    },
+    {
+      "true": "airplane",
+      "predicted": "star",
+      "count": 23
+    },
+    {
+      "true": "clock",
+      "predicted": "pizza",
+      "count": 22
+    },
+    {
+      "true": "sun",
+      "predicted": "star",
+      "count": 22
+    },
+    {
+      "true": "fish",
+      "predicted": "airplane",
+      "count": 22
+    }
+  ],
+  "cpu_latency": [
+    {
+      "threads": 1,
+      "median_ms": 2.521,
+      "p95_ms": 3.372
+    },
+    {
+      "threads": 4,
+      "median_ms": 1.809,
+      "p95_ms": 2.382
+    }
+  ],
+  "weights_size_mb": 2.366
+}
