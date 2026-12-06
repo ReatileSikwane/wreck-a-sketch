@@ -2,8 +2,7 @@ Wreck-A-Sketch
 
 An Etch A Sketch inspired drawing game in which a small neural network tries to guess your doodle while you draw it. You get 20 seconds to sketch a prompt such as "house" or "umbrella". The model guesses after every stroke, and the round ends the moment it recognises your drawing.
 
-Live demo: https://YOUR-APP-NAME.streamlit.app
-
+Live demo: https://wreck-a-sketch.streamlit.app
 Free Streamlit Community Cloud apps are put to sleep after a period without visitors. If you see a "wake up" button, press it and give the app a minute to start.
 
 <!-- Add your own screenshots to a docs/ folder, then remove this comment and use: ![Start screen](docs/start-screen.png) ![A round in progress](docs/gameplay.png) -->
