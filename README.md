@@ -1,221 +1,121 @@
-# Converse with Aristotle
+Wreck-A-Sketch
 
-A retrieval-augmented generation (RAG) chatbot that answers questions about Aristotle's *Nicomachean Ethics* using only passages retrieved from the text. Every answer cites the passages it relies on, the sources are shown next to the answer, and the system refuses when the text does not contain an answer instead of improvising. Everything runs locally on a CPU-only laptop with 8 GB of RAM, using open-source tools and no paid APIs.
+An Etch A Sketch inspired drawing game in which a small neural network tries to guess your doodle while you draw it. You get 20 seconds to sketch a prompt such as "house" or "umbrella". The model guesses after every stroke, and the round ends the moment it recognises your drawing.
 
-> **Status: work in progress.** Ingestion, chunking, retrieval, generation, the Streamlit interface and an evaluation harness all work end to end. The evaluation numbers below are a first baseline on a 20-question set that is not yet frozen. Improvements (reranking, a glossary for Greek terms, the *Politics*) are planned and listed in the roadmap.
+Live demo: https://YOUR-APP-NAME.streamlit.app
 
-## Demo
+Free Streamlit Community Cloud apps are put to sleep after a period without visitors. If you see a "wake up" button, press it and give the app a minute to start.
 
-<!-- TODO: add a GIF of one answered question with the Sources panel open, and one refusal. -->
-`docs/demo.gif` (to be added)
+<!-- Add your own screenshots to a docs/ folder, then remove this comment and use: ![Start screen](docs/start-screen.png) ![A round in progress](docs/gameplay.png) -->
+Why I built it
 
-## Why this project
+I wanted a project that covers the whole path from raw data to a deployed product, and not only a notebook with a good accuracy number. It includes a data pipeline, a compact CNN trained from scratch, an honest evaluation, a preprocessing module shared between training-time assumptions and the live app, and a deployed interface that a stranger can play. The interesting engineering problem turned out to be domain shift: the model is trained on tidy dataset bitmaps but has to judge messy drawings made with a mouse or a finger.
 
-A small local language model asked about Aristotle from memory sounds confident but gives no sources, drifts into modern self-help wording, and is not consistent from run to run. The baseline answers I recorded before adding retrieval are in `eval/baseline_no_rag.txt`. In one case the same model answered a question on one run and refused it on the next two, with identical settings.
+Results at a glance
+Measure	Value
+Classes	20
+Validation accuracy (24,000 clean images)	95.5%
+Parameters	587,188
+Weights file	2.37 MB
+CPU latency for one 28x28 image, 1 thread	2.5 ms median, 3.4 ms at the 95th percentile
+CPU latency, 4 threads	1.8 ms median
+Whole prediction per stroke in the app (preprocessing plus model)	roughly 17 ms
+Training	12 epochs, about 80 minutes on a laptop CPU
+Hand-drawn sanity check	11 of 11 correct as the top guess
 
-This project grounds the model in the actual text, makes every claim traceable to a book and chapter, and measures how often that grounding holds, rather than judging it by eye.
+Two cautions about these numbers. The validation set consists of clean Quick, Draw! drawings, so 95.5% is optimistic for real sketches made in a browser. The hand-drawn check uses only 11 drawings made by me, which is enough to confirm the pipeline works but not enough to estimate real-world accuracy. Per-class results and the mistakes the model makes are described below.
 
-## Architecture
+How it works
+Data
 
-```mermaid
-flowchart TD
-    A["Internet Classics Archive text file"] --> B["download.py"]
-    B --> C["ingest.py: parse books and chapters, validate sequence"]
-    C --> D["clean.py: reflow lines, fix dashes"]
-    D --> E["chunk.py: sentence-packed chunks per chapter, with overlap"]
-    E --> F["index.py: bge-small embeddings into ChromaDB"]
-    Q["User question"] --> R["retrieve.py: top-k cosine search"]
-    F --> R
-    R --> G{"Top score above gate?"}
-    G -- "no" --> X["Refuse without calling the model"]
-    G -- "yes" --> P["prompt.py: persona, rules, numbered passages"]
-    P --> L["generate.py: qwen2.5:3b via Ollama"]
-    L --> V["pipeline.py: detect refusal token, validate citations"]
-    V --> U["Streamlit UI: answer and sources"]
-    X --> U
-```
+The data comes from Google's Quick, Draw! dataset, using the 28x28 grayscale bitmap version. I chose 20 categories that look different from one another, so that the errors reflect the model and not near-duplicate classes: airplane, apple, bicycle, car, cat, clock, cup, door, envelope, eye, fish, flower, house, moon, mountain, pizza, star, sun, tree and umbrella. I sampled 8,000 drawings per class and made a stratified 85/15 split, which gives 136,000 training images and 24,000 validation images with every class perfectly balanced in both.
 
-### Components
+Sample drawings from each class
 
-| Module | Function | Purpose |
-|---|---|---|
-| `src/download.py` | `download_all()` | Fetches the raw text and saves the original bytes untouched |
-| `src/ingest.py` | `load_documents()` | Parses the file into sections labelled by work, book and chapter, and fails loudly if the structure is off (chapters must count 1, 2, 3 within each book, all 10 books must be present) |
-| `src/clean.py` | `clean_text()` | Reflows hard-wrapped lines into paragraphs and converts the archive's typed dashes, with a word-level check that nothing is lost |
-| `src/chunk.py` | `chunk_documents()` | Structure-aware chunking: never crosses a chapter boundary, packs whole sentences up to a word limit, carries overlap, and folds tiny remainders back into the previous chunk |
-| `src/index.py` | `embed_and_index()` | Embeds chunks with `BAAI/bge-small-en-v1.5` and stores vectors, text and citation metadata in ChromaDB |
-| `src/retrieve.py` | `retrieve(query, k, work)` | Top-k cosine similarity search, with an optional metadata filter by work |
-| `src/prompt.py` | `build_prompt()` | Builds chat messages: Aristotle persona, strict grounding rules, numbered passages |
-| `src/generate.py` | `generate()`, `generate_stream()` | Calls the local model through Ollama with a fixed seed and capped answer length |
-| `src/pipeline.py` | `answer()` | Score gate, generation, refusal detection and citation validation |
-| `app/streamlit_app.py` | | Chat interface that streams the answer and shows retrieved passages |
-| `eval/evaluate.py` | `main()` | Retrieval-only and full-pipeline evaluation over a hand-written question set |
+Model
 
-No orchestration framework (LangChain, LlamaIndex) is used. Each stage is short enough to write directly, and the aim was to understand the mechanics.
+The network has three convolutional blocks with 32, 64 and 128 channels. Each block has two 3x3 convolutions with batch normalisation and ReLU, followed by 2x2 max pooling. The result is flattened into a dropout layer, a 256 unit hidden layer and a 20 way output. It is trained from scratch with no pretrained weights.
 
-## Setup
+Training
 
-Developed and run on Windows 11 with Python 3.14, 8 GB of RAM and no GPU. Commands below are PowerShell.
+Training uses AdamW with a one-cycle learning rate schedule peaking at 0.002, label smoothing of 0.1, a batch size of 256 and 12 epochs. The saved weights are the epoch with the best validation accuracy (epoch 10, 95.50%). Label smoothing keeps the model from becoming overconfident, which makes the probability bars in the game more honest.
 
-1. Install [Ollama](https://ollama.com) and pull the model:
+The domain shift problem
 
-   ```powershell
-   ollama pull qwen2.5:3b
-   ```
+The training images are centred, scaled so that the longest side of the drawing is 26 pixels, white strokes on a black background, with strokes about two pixels thick. A browser canvas is nothing like that: dark strokes on a light background, drawn anywhere on the canvas, at any size, with any pen thickness. A model that scores 95% on the dataset can fail badly on raw canvas pixels. I handled this in three ways.
 
-2. Create the environment and install dependencies:
+Augmentation during training. Each training batch is randomly rotated by up to 15 degrees, scaled between 80% and 120%, shifted by up to 12% of the image, and has its strokes thickened with a probability of 30%. The transformations run on whole batches with PyTorch's affine grid functions, which is much faster on a CPU than transforming images one at a time. Validation images are never augmented, so scores stay comparable between runs.
 
-   ```powershell
-   git clone <your-repo-url>
-   cd aristotle-rag
-   python -m venv .venv
-   .venv\Scripts\Activate.ps1
-   pip install -r requirements.txt
-   ```
+Augmentation preview, original on the top row
 
-   If PowerShell refuses to run the activation script, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
+One shared preprocessing module. src/preprocess.py turns a raw canvas image into exactly what the model saw in training. It composites the RGBA canvas onto white (so a transparent background cannot be mistaken for ink), converts to grayscale, inverts so strokes are white on black, finds the bounding box of the ink and crops to it, resizes so the longest side is 26 pixels while preserving the aspect ratio, stretches the brightness so the brightest pixel is 255, centres the result on a 28x28 frame and scales to the range 0 to 1. The same function is used by the app and by the check scripts.
 
-3. Build the index (about a minute on CPU after the model downloads):
+Measuring instead of guessing. I first guessed that drawings should be scaled to 24 pixels. Measuring the training data showed that the longest side is 26 pixels for essentially every image, so I changed the constant. I then ran a size sweep over 22, 24, 26 and 28 pixels on my own drawings. A size of 22 was clearly worse, 24 to 28 were roughly equal, and one drawing was unstable across sizes, so I kept 26 because it matches the measured training data. The scripts for these checks are src/check_preprocess.py and src/sweep_size.py.
 
-   ```powershell
-   python -m src.download
-   python -m src.clean
-   python -m src.chunk
-   python -m src.index
-   ```
+What the model receives from my own drawings
 
-4. Start the app:
+Evaluation and limitations
 
-   ```powershell
-   python -m streamlit run app/streamlit_app.py
-   ```
+The easiest classes were bicycle (98.8%) and house (98.0%). The hardest were moon (90.2%) and flower (93.2%). The most common mistakes are visually plausible: flower mistaken for tree, moon for pizza, and door for cup, each at roughly 3 to 4% of that class's validation images. Round outlines, boxes and blobs on a stem look alike at 28x28 pixels, and a plain circle in particular can be a moon, a clock, an apple or a pizza.
 
-   Use `python -m streamlit`, not plain `streamlit`, so the project's modules can be imported.
+Validation confusion matrix
 
-The source text is not stored in this repository (see Data and licensing). Step 3 downloads it and builds everything locally.
+Known limitations:
 
-## Sample interaction
+The model is closed-set. It must spread 100% of its confidence over the 20 classes, so a meaningless scribble can still be labelled confidently. In my testing a scribble was called a house with 60% confidence. The game only awards a win when the top guess matches the prompt with at least 50% confidence, and it shows a "can't tell yet" message below 40%, but a threshold cannot fully fix this.
+Small changes in drawing size can flip predictions for drawings near a class boundary. One of my test drawings ranged from 82% to 23% confidence across a 2 pixel size change.
+The canvas has a fixed size, so the interface is designed for desktop screens.
+No real finger sketches from a phone were collected, so touch performance is untested.
 
-**Q: What is justice?**
+Ideas for next steps: average predictions over a few scales at inference time, per-class win thresholds, a responsive layout for phones, and collecting real in-app drawings, with permission, to measure accuracy in the setting where the model is actually used.
 
-> Justice is a kind of mean, but not in the same way as the other virtues, related to an intermediate amount, while injustice relates to the extremes [1]. It is that in virtue of which the just man is said to be a doer, by choice, of that which is just ... [1].
+The game and the app
 
-Sources panel: `[1] Nicomachean Ethics V.5 | similarity 0.79 | cited`, followed by the passage, then the other retrieved passages tagged `retrieved`.
+A round lasts 20 seconds. The app shows the prompt, runs the model after each finished stroke, and ends the round with "That's a house!" when the model's top guess matches the prompt with at least 50% confidence. A win scores 100 points plus 10 per second remaining. After a round the frame shakes and the drawing dissolves, like shaking the toy clear, before the next prompt. An optional "Under the Hood" panel shows the top three guesses, a chart of the model's confidence after each stroke, the exact 28x28 image and tensor the model received, and timings.
 
-**Q: Do you know who won the 2018 World Cup?**
+A few engineering decisions that may be worth discussing:
 
-> I find nothing in the passages before me that answers this, and I will not guess.
+Timer. Streamlit has no background clock, so a one second fragment acts as the authoritative server clock and ends rounds at zero. The smooth countdown bar is a CSS animation in the browser. An earlier version re-sent the elapsed time on every rerun, which made the bar run ahead of the real clock, and the fix was to keep the bar's HTML identical for the whole round.
+The Etch A Sketch look is cosmetic. The grain, glare and frame are CSS drawn over the canvas with pointer events disabled. The model reads the canvas's own pixel data, so the decoration cannot change what it sees.
+Model loading. The model is loaded once with st.cache_resource and always put in evaluation mode, because dropout and batch normalisation behave differently during training and inference.
+Deployment size. The requirements use PyTorch's CPU-only wheel, because the default Linux wheel pulls in several gigabytes of GPU libraries that the app never uses.
+Run it locally
 
-The top similarity was 0.46, below the gate, so the language model was never called and the refusal was instant. The sources panel still shows what was retrieved, tagged "not sent to the model".
+Developed on Python 3.14. The pinned packages should work on Python 3.12 or newer.
 
-**A failure, kept on purpose. Q: How do we find happiness?** The answer said happiness is an activity "not dependent on external goods" and cited X.6 for a conclusion drawn from X.8. The X.8 passage actually says a man will also need external prosperity. The citation marker pointed at a real passage, but the claim did not match it. Citation markers show what the model copied, not that the claim is faithful, which is why the evaluation plan includes hand grading (see below).
+bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate    macOS or Linux: source .venv/bin/activate
+pip install -r requirements.txt
+streamlit run app.py
+Retrain the model
 
-## Design decisions
+Training needs the extra tools in requirements-train.txt. The data download is a few gigabytes, but only 160,000 images are kept.
 
-**Chunking.** Chapters range from about 165 to 2,300 words, too long to embed or to fit several into a 4,096-token context window. Chunks target 180 words with 40 words of overlap and are built from whole sentences, splitting at semicolons where needed because Aristotle's sentences run long. A chunk never crosses a chapter boundary, so every chunk has an exact citation such as `Nicomachean Ethics IV.2`. A coverage test confirms that every sentence of every chapter appears intact in some chunk.
-
-**Embeddings and index.** `bge-small-en-v1.5` has a 512-token limit, safely above the largest chunk, and runs on CPU. Embeddings are computed explicitly and normalised, and the Chroma collection uses cosine distance, so similarity is simply `1 - distance`. Queries get the model's retrieval instruction prefix and documents do not. ChromaDB was chosen over FAISS because it stores text and metadata alongside the vectors and persists to disk, which suits a corpus of a few hundred chunks.
-
-**Two-layer refusal.** A score gate refuses clearly unrelated questions before any model call. For questions that look related, the system prompt tells the model to reply with a fixed token when the passages do not answer, and code detects that token and replaces it with a persona-voiced message. A small model cannot be trusted to refuse on its own, and a score threshold cannot catch off-topic questions that share vocabulary with the text, so both layers are needed.
-
-**Citations.** The model cites passage numbers like `[1]`, which a small model can copy reliably. Code translates them into real book and chapter citations from chunk metadata, flags numbers that do not exist, and flags answers with no citation.
-
-**Model choice.** `qwen2.5:3b` was chosen over `llama3.2:3b` on three measurements: faster once loaded (13.7 s against 16.0 s for the same question), smaller in memory (2.2 GB against 2.6 GB), and more consistent across repeated runs. Generation uses a fixed seed, a low temperature and a capped answer length so runs are reproducible. The model name lives in `config.py`, so swapping in a hosted model later is a one-line change.
-
-## Evaluation
-
-The test set is `eval/questions.yaml`: 20 hand-written questions, 10 in-corpus, 6 out-of-corpus and 4 ambiguous (the text answers only part of the question). For each in-corpus question, the chapters that answer it were chosen by reading the text and recorded before running the retriever, so the test does not simply measure the system against itself. Some questions accept more than one chapter.
-
-Two modes run from one script:
-
-```powershell
-python -m eval.evaluate              # retrieval only, no language model, about a minute
-python -m eval.evaluate --generate   # full pipeline, roughly ten minutes
-```
-
-Every run is saved to `eval/results/` with the settings used (model, chunk size, gate, seed), so changes can be compared run against run.
-
-### Baseline results (v0, 20 questions)
-
-Retrieval, using the top 4 passages the model would see:
-
-| Category | n | hit@1 | hit@4 | hit@8 |
-|---|---|---|---|---|
-| In-corpus | 10 | 3/10 | 7/10 | 9/10 |
-| Ambiguous | 4 | 0/4 | 2/4 | 4/4 |
-
-A hit means a retrieved chunk came from a chapter listed as an answer.
-
-Full pipeline:
-
-| Measure | Result |
-|---|---|
-| Out-of-corpus questions correctly refused | 6/6 (5 by the score gate, 1 by the model) |
-| In-corpus questions wrongly refused | 1/10 |
-| Answered with no citation | 0/9 |
-| Answered with an invalid citation number | 0/9 |
-| Cited at least one expected chapter | 6/9 |
-| Time per answered question (CPU, 8 GB RAM) | roughly 25 to 45 seconds |
-
-Similarity scores: in-corpus top scores ranged from 0.52 to 0.80 (median 0.69), out-of-corpus from 0.40 to 0.60 (median 0.44). The current gate is 0.50.
-
-### What the numbers show
-
-- **Ranking is the main retrieval weakness.** The right chapter is in the top 8 for 9 of 10 in-corpus questions but in the top 4 for only 7. The model only sees four passages, so a correct chapter at rank 5 to 8 might as well be missing. The one wrongly refused in-corpus question was this case: the answering chapter was ranked fifth, the model never saw it, and refusing was the honest response to the context it had.
-- **Long chapters crowd results.** One question returned the same chapter four times, leaving no room for other chapters.
-- **Vocabulary gap.** Ross translates the Greek *eudaimonia* as "happiness" and never prints the Greek, so "What is eudaimonia?" scores only about 0.52 and retrieves related but wrong passages.
-- **Similarity scores are compressed.** Embedding scores for relevant and irrelevant text overlap in the middle range (about 0.55 to 0.65), so the gate catches unrelated questions like sports trivia but not topics that share the text's vocabulary.
-- **Failure types are distinct.** Retrieval miss; false refusal caused by a miss; answer grounded in the wrong chapter; and an unfaithful claim inside the right chapter. The first three are measured automatically. The last needs hand grading.
-
-### Caveats
-
-The set is small, so one question moves a percentage by 10 points; counts are reported alongside percentages. Most out-of-corpus questions so far are easy, so the 6/6 refusal figure says little about hard cases such as questions about other philosophers' ideas that reuse words like "duty" and "virtue". The set also deliberately includes known-hard cases, so the hit rate should not be read as typical user accuracy. All numbers are tuning-set numbers.
-
-## Known limitations
-
-- Answers are stitched from near-verbatim passages and can read as archaic to a modern reader. Paraphrase would help readability but is where a 3B model drifts from the text.
-- There is no conversation memory. Each question is answered independently, so a follow-up like "and what about courage?" fails.
-- Citation markers prove the model copied a number, not that the claim matches the passage. Some claims are attributed to the wrong passage or merge reasoning from two chapters.
-- Verse quotations are reflowed into short paragraphs, and some chunks begin mid-sentence because splitting happens at semicolons.
-- The corpus is one book in one translation. "Out of corpus" means outside this translation of this work, not outside Aristotle's thought (the real Aristotle wrote on poetry, for example).
-- A 3B model on CPU is slow, and answer quality is variable.
-
-## Roadmap
-
-- [x] Ingestion and cleaning with structural validation
-- [x] Structure-aware chunking with coverage test
-- [x] Embedding, indexing and retrieval with citation metadata
-- [x] Generation with two-layer refusal and citation validation
-- [x] Streamlit interface with streamed answers and source passages
-- [x] Evaluation harness (retrieval-only and full pipeline), 20 questions
-- [ ] Freeze the question set at about 26 questions, adding phrasing pairs (neutral, second person, "Aristotle says") and harder out-of-corpus cases
-- [ ] Hand-graded faithfulness sample over generated answers
-- [ ] Retrieval experiments, one at a time against the frozen set: cap chunks per chapter, raise k, glossary for Greek terms, cross-encoder reranker
-- [ ] Prompt experiments: persona strength, plain-language explanation step
-- [ ] Add Aristotle's *Politics* (needs its own parser)
-- [ ] Conversation memory through query rewriting
-- [ ] Demo GIF and final results table
-
-## Data and licensing
-
-The text is the English translation of the *Nicomachean Ethics* by W. D. Ross as published by [The Internet Classics Archive](http://classics.mit.edu/Aristotle/nicomachaen.html) (MIT). The archive's own statement reserves rights over its web presentation, so this repository does not include the text or anything derived from it. `data/` is git-ignored, and `src/download.py` fetches the file for you. Check the translation's public-domain status for your own country before redistributing it.
-
-Evaluation result files contain the model's answers and chapter references, not the retrieved passage text.
-
-## Repository structure
-
-```
-aristotle-rag/
-  README.md
-  requirements.txt
-  config.py            # model names, paths, chunking and gate settings
-  src/                 # pipeline modules (see Components)
-  app/streamlit_app.py
-  eval/
-    questions.yaml     # hand-written test set
-    evaluate.py
-    baseline_no_rag.txt
-    results/           # one JSON file per evaluation run
-  scratch/             # diagnostic scripts used while building each stage
-  data/                # git-ignored: raw text, processed JSON, Chroma index
-```
+bash
+pip install -r requirements-train.txt
+python -m src.data                  # download, subsample and split the data
+python -m src.train --preview       # look at the augmentation first
+python -m src.train                 # train (about 80 minutes on a laptop CPU)
+python -m src.evaluate              # confusion matrix, per-class accuracy, latency
+python -m src.check_preprocess      # run the preprocessing on test_drawings/
+Repository layout
+text
+app.py                  Streamlit game
+src/model.py            the CNN
+src/preprocess.py       canvas image to model input
+src/train.py            training loop and augmentation
+src/evaluate.py         evaluation, confusion matrix, latency benchmark
+src/data.py             dataset download, subsampling and splitting
+src/theme.py            styling for the Etch A Sketch look
+src/check_preprocess.py checks preprocessing on real drawings
+src/sweep_size.py       sensitivity of predictions to drawing size
+artifacts/              weights, labels, metrics and figures
+test_drawings/          my own drawings used for sanity checks
+requirements.txt        what the deployed app needs
+requirements-train.txt  extra packages for training and evaluation
+Credits
+
+The drawings come from Google's Quick, Draw! dataset, released under the Creative Commons Attribution 4.0 license. The visual style is an independent, non-commercial homage to the Etch A Sketch toy, and this project is not affiliated with or endorsed by its makers.
+
+Built by Reatile Sikwane, a second-year Software Engineering student at Eduvos. GitHub: @ReatileSikwane
